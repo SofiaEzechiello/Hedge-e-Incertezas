@@ -210,6 +210,20 @@ def passo7_regressao(base, ate=None):
     print(tab[cols].to_string(float_format=lambda x: f"{x:,.4f}"))
     tab.to_csv(saida / "regressao_especificacoes.csv")
 
+    print("\n7.7 Pressupostos do MQO: heterocedasticidade, normalidade, forma funcional")
+    testes, influentes, estab = regressao.diagnostico_adicional(d)
+    print(testes.to_string(float_format=lambda x: f"{x:,.4f}"))
+    testes.to_csv(saida / "regressao_testes_pressupostos.csv")
+
+    print("\n7.8 Observações influentes (os 5 maiores |DFBETAS| de U) e estabilidade de b1:")
+    top = influentes.reindex(influentes["dfbetas_U"].abs().sort_values(ascending=False).index).head(5)
+    print(top[["alavancagem", "cook", "dfbetas_U", "residuo_studentizado"]]
+          .to_string(float_format=lambda x: f"{x:,.3f}"))
+    print(f"Maior Cook = {influentes['cook'].max():.3f} (regra de bolso: preocupa se > 1)")
+    print(estab.to_string(float_format=lambda x: f"{x:,.5f}"))
+    influentes.to_csv(saida / "regressao_influentes.csv")
+    estab.to_csv(saida / "regressao_estabilidade.csv")
+
     print("\nLeitura do modelo principal:")
     print(regressao.texto_conclusao(tab, out["diferenciar"]))
 

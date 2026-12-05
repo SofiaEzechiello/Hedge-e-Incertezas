@@ -197,3 +197,16 @@ def test_fd_persistente_nunca_e_diferenciado_e_o_texto_nao_inventa_puzzle():
     linha = tab.loc[[i for i in tab.index if "PRINCIPAL" in i][0]]
     if linha["beta2_p"] >= 0.05:
         assert "não rejeita b = 1" in texto and "puzzle" not in texto
+
+def test_diagnostico_adicional_devolve_tres_tabelas():
+    import numpy as np
+    import pandas as pd
+    from incerteza import regressao
+
+    rng = np.random.default_rng(0)
+    idx = pd.period_range("2010-01", periods=120, freq="M")
+    d = pd.DataFrame({"U": rng.normal(size=120), "fd": rng.normal(size=120)}, index=idx)
+    d["H"] = -0.1 * d["U"] + rng.normal(size=120)
+    testes, influentes, estab = regressao.diagnostico_adicional(d)
+    assert len(testes) == 7 and len(influentes) == 120 and len(estab) == 9
+    assert (influentes["cook"] >= 0).all()

@@ -251,10 +251,34 @@ def grafico_por_ano(anos, nome="6_por_ano.png"):
     ax2.tick_params(axis="x", rotation=45)
     return _salvar(fig, nome, FONTE_HEDGE)
 
+def grafico_dolar_vs_incerteza(base, nome="1_dolar_vs_incerteza.png"):
+    """Dólar (PTAX) e incerteza (EPU) lado a lado, com as crises em cinza."""
+    dados = base.dropna(subset=["incerteza", "ptax"])
+    x = dados.index.to_timestamp()
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+    for nome_crise, (ini, fim) in config.CRISES.items():
+        x0, x1 = pd.Period(ini, "M").to_timestamp(), (pd.Period(fim, "M") + 1).to_timestamp()
+        ax.axvspan(x0, x1, color="#e6e6e6", linewidth=0, zorder=0)
+    ax.plot(x, dados["incerteza"], color=config.COR_PRINCIPAL, linewidth=1.5, label="Incerteza (EPU, eixo esquerdo)")
+    _estilo(ax, "Dólar e incerteza de política econômica", "Índice EPU")
+    ax2 = ax.twinx()
+    ax2.plot(x, dados["ptax"], color=config.COR_SECUNDARIA, linewidth=1.5, label="Dólar (PTAX, eixo direito)")
+    ax2.set_ylabel("R\\$ por US\\$", color=config.COR_TEXTO)
+    ax2.tick_params(colors=config.COR_TEXTO)
+    for lado in ("top", "left"):
+        ax2.spines[lado].set_visible(False)
+    ax2.spines["right"].set_color(config.COR_GRADE)
+    h1, l1 = ax.get_legend_handles_labels()
+    h2, l2 = ax2.get_legend_handles_labels()
+    ax.legend(h1 + h2, l1 + l2, loc="upper left", frameon=False, fontsize=8.5, bbox_to_anchor=(0.0, 0.93))
+    return _salvar(fig, nome, "Fontes: Baker, Bloom e Davis (EPU); Banco Central (PTAX). "
+                              "Faixas cinza: crises. Os dois movimentos coincidem em alguns episódios, mas isso não prova causa.")
+
 
 def graficos_descritivos(base, cen, crises, anos):
     """Gera todos os gráficos da análise descritiva de uma vez."""
     grafico_epu(base)
+    grafico_dolar_vs_incerteza(base) 
     grafico_alta_vs_normal(cen)
     grafico_crises(crises)
     grafico_por_ano(anos)

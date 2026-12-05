@@ -39,8 +39,11 @@ import warnings
 
 import numpy as np
 import pandas as pd
+import statsmodels
 import statsmodels.api as sm
-from statsmodels.stats.diagnostic import acorr_ljungbox
+from statsmodels.stats.diagnostic import acorr_ljungbox, het_breuschpagan, het_white, linear_reset
+from statsmodels.stats.outliers_influence import OLSInfluence
+from statsmodels.stats.stattools import durbin_watson, jarque_bera
 from statsmodels.tsa.stattools import acf, adfuller, kpss, pacf
 
 from . import analise, config, graficos
@@ -387,3 +390,88 @@ def grafico_fac_facp(tabela, n, nome="7_fac_facp_residuos.png"):
         for lado in ("top", "right"):
             ax.spines[lado].set_visible(False)
     return graficos._salvar(fig, nome, "Laranja: fora da banda de 95%. Elaboração própria.")
+
+
+
+# ---------------------------------------------------------------------------
+# Diagnóstico completo dos resíduos e observações influentes
+# ---------------------------------------------------------------------------
+def diagnostico_adicional(d, lags=config.LAGS_NEWEY_WEST):
+    """
+    Pressupostos do MQO no modelo principal H ~ U + ln(F/S), um por linha:
+
+        Durbin-Watson, Ljung-Box   autocorrelação  (esperada: janela de 3 meses)
+        Breusch-Pagan, White       heterocedasticidade (H0: variância constante)
+        Jarque-Bera                normalidade (H0: resíduos normais)
+        RESET                      forma funcional (H0: linear está bem especificado)
+
+    Também mede observações influentes (alavancagem, Cook, DFBETAS de U) e
+    refaz a regressão tirando episódios e usando só cohorts sem sobreposição.
+    Devolve (testes, influentes, estabilidade).
+    """
+    X = sm.add_constant(d[["U", "fd"]].astype(float), has_constant="add")
+    y = d["H"].astype(float)
+    mqo = sm.OLS(y, X).fit()
+    e = mqo.resid
+    n, k = X.shape
+
+    sem_sobr = d[d.index.month % config.HORIZONTE_HEDGE == 1]
+    mqo_sem = sm.OLS(sem_sobr["H"].astype(float),
+                     sm.add_constant(sem_sobr[["U", "fd"]].astype(float))).fit()
+
+    jb = jarque_bera(e)
+    testes = pd.DataFrame([
+                ("Durbin-Watson (perto de 2: sem autocorrelação)", durbin_watson(e), np.nan),
+        ("Ljung-Box, 6 lags (H0: sem autocorrelação)",
+         acorr_ljungbox(e, lags=[6]).iloc[0, 0], acorr_ljungbox(e, lags=[6]).iloc[0, 1]),
+        ("Ljung-Box, 6 lags, só cohorts sem sobreposição",
+         acorr_ljungbox(mqo_sem.resid, lags=[6]).iloc[0, 0],
+         acorr_ljungbox(mqo_sem.resid, lags=[6]).iloc[0, 1]),
+        ("Breusch-Pagan (H0: variância constante)",
+         het_breuschpagan(e, X)[0], het_breuschpagan(e, X)[1]),
+        ("White (H0: variância constante)", het_white(e, X)[0], het_white(e, X)[1]),
+        ("Jarque-Bera (H0: normalidade)", jb[0], jb[1]),
+        ("RESET (H0: forma funcional linear adequada)",
+         float(linear_reset(mqo, power=2, use_f=True).fvalue),
+         float(linear_reset(mqo, power=2, use_f=True).pvalue)),
+    ], columns=["teste", "estatistica", "p_valor"]).set_index("teste")
+
+    inf = OLSInfluence(mqo)
+    influentes = pd.DataFrame({
+        "alavancagem": inf.hat_matrix_diag,
+        "cook": inf.cooks_distance[0],
+        "dfbetas_U": inf.dfbetas[:, 1],
+        "residuo_studentizado": inf.resid_studentized_external,
+    }, index=d.index)
+    influentes["limite_alavancagem"] = 2 * k / n
+    influentes["limite_dfbetas"] = 2 / np.sqrt(n)
+
+    def _b1(amostra, rotulo, usar_hac=True):
+        Xa = sm.add_constant(amostra[["U", "fd"]].astype(float), has_constant="add")
+        ya = amostra["H"].astype(float)
+        if usar_hac:
+            r = sm.OLS(ya, Xa).fit(cov_type="HAC", cov_kwds={"maxlags": lags})
+        else:
+            r = sm.OLS(ya, Xa).fit(cov_type="HC1")
+        return {"amostra": rotulo, "n": int(r.nobs), "beta1": r.params["U"],
+                "ep": r.bse["U"], "p": r.pvalues["U"]}
+
+    def _sem(ini, fim):
+        i, f = pd.Period(ini, "M"), pd.Period(fim, "M")
+        return d[(d.index < i) | (d.index > f)]
+
+    cinco = influentes["dfbetas_U"].abs().nlargest(5).index
+    d_sem_2015_16_2025 = d[((d.index < pd.Period("2015-01", "M")) | (d.index > pd.Period("2016-12", "M")))
+                           & (d.index < pd.Period("2025-01", "M"))]
+    estab = pd.DataFrame([
+        _b1(d, "Modelo principal (todos os 240 cohorts)"),
+        _b1(d[~d.index.isin(cinco)], "Sem os 5 cohorts mais influentes (DFBETAS)"),
+        _b1(_sem("2008-09", "2009-03"), "Sem a crise de 2008"),
+        _b1(_sem("2015-01", "2016-12"), "Sem 2015-2016"),
+        _b1(_sem("2025-01", "2026-12"), "Sem 2025-2026"),
+        _b1(d_sem_2015_16_2025, "Sem 2015-2016 e sem 2025-2026"),
+        _b1(d[d.index <= pd.Period("2016-06", "M")], "1ª metade (2006-2016)"),
+        _b1(d[d.index > pd.Period("2016-06", "M")], "2ª metade (2016-2026)"),
+        _b1(sem_sobr, "Cohorts sem sobreposição (n=80)", usar_hac=False),
+    ]).set_index("amostra")
+    return testes, influentes, estab
