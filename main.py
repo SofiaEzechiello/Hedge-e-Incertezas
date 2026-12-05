@@ -10,7 +10,8 @@ Passos:
        (planilha em data/raw, obtida pelo Bernardo)
     3. PTAX: fechamento do mês e a do dia exato da liquidação (Banco Central)
     4. Base casada: futuro em t  x  PTAX efetiva em t + 3
-    5. Resultado do hedge: ln(f_t / s_t+3) e o espelho do importador, em % e em R$
+    5.     5. Resultado do hedge do importador: H_t = ln(s_t+3 / f_t), em % e em R$
+       (o exportador é o espelho: ln(f_t / s_t+3))s
     6. Análise descritiva: incerteza alta x normal, por ano e nas crises
     7. Regressão: H_t = b0 + b1·U_t + b2·ln(F_t/S_t), com ADF e Newey-West
 
