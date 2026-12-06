@@ -224,6 +224,12 @@ def passo7_regressao(base, ate=None):
     influentes.to_csv(saida / "regressao_influentes.csv")
     estab.to_csv(saida / "regressao_estabilidade.csv")
 
+    print("\n7.9 Previsão fora da amostra (janela expansível; referência: média histórica de H):")
+    fora, _ = regressao.previsao_fora_amostra(d)
+    print(fora.to_string(float_format=lambda x: f"{x:,.4f}"))
+    fora.to_csv(saida / "regressao_fora_da_amostra.csv")
+    print(f"Figura: {regressao.grafico_diagnosticos(influentes)}")
+
     print("\nLeitura do modelo principal:")
     print(regressao.texto_conclusao(tab, out["diferenciar"]))
 

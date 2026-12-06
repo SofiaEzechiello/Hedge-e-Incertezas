@@ -100,7 +100,7 @@ def preparar(base, ate=None, diferenciar=()):
 
 
 # ---------------------------------------------------------------------------
-# 1. Estacionariedade
+# Estacionariedade
 # ---------------------------------------------------------------------------
 def testes_estacionariedade(d, variaveis=("H", "U", "fd"), nivel=0.05):
     """
@@ -228,6 +228,17 @@ def estimar(base, ate=None, lags=config.LAGS_NEWEY_WEST, nivel=0.05):
                       sem_sobreposicao, "U", lags=0, transformacao=rot)
     linhas.append(linha)
 
+    if not dif:  # só faz sentido quando a incerteza entra em nível no modelo principal
+        # (8) Variação mensal da incerteza: pergunta se importa o NÍVEL ou a MUDANÇA da incerteza
+        d_dif = preparar(base, ate, diferenciar=("U",))
+        linha, _ = _linha("(8) Variação mensal da incerteza (ΔU) + ln(F/S)", d_dif, "U", lags=lags,
+                          transformacao="Δ em U")
+        linhas.append(linha)
+        # (9) Incerteza em logaritmo: reduz o peso dos picos (2017, 2025)
+        d_log = d.assign(lnU=np.log(d["U"]))
+        linha, _ = _linha("(9) ln(EPU) + ln(F/S)", d_log, "lnU", lags=lags, transformacao=rot)
+        linhas.append(linha)
+
     adf = adf.assign(amostra="principal")
     ate_rob = ULTIMO_MES_ROBUSTEZ
     if ate is None or pd.Period(ate, "M") > pd.Period(ate_rob, "M"):
@@ -243,7 +254,7 @@ def estimar(base, ate=None, lags=config.LAGS_NEWEY_WEST, nivel=0.05):
 
 
 # ---------------------------------------------------------------------------
-# 2. Exogeneidade
+# Exogeneidade
 # ---------------------------------------------------------------------------
 def regressao_cambio_incerteza(base, ate=None):
     """
@@ -297,7 +308,7 @@ def teste_exogeneidade_fraca(d, lags=config.LAGS_NEWEY_WEST, n_defasagens=2, n_a
 
 
 # ---------------------------------------------------------------------------
-# 3. Resíduos e erro-padrão
+# Resíduos e erro-padrão
 # ---------------------------------------------------------------------------
 def diagnostico_residuos(res, nlags=12):
     """
@@ -475,3 +486,93 @@ def diagnostico_adicional(d, lags=config.LAGS_NEWEY_WEST):
         _b1(sem_sobr, "Cohorts sem sobreposição (n=80)", usar_hac=False),
     ]).set_index("amostra")
     return testes, influentes, estab
+
+
+
+# ---------------------------------------------------------------------------
+# Previsão fora da amostra e gráfico de diagnóstico
+# ---------------------------------------------------------------------------
+def previsao_fora_amostra(d, inicio=60, h=config.HORIZONTE_HEDGE):
+    """
+    A incerteza ajuda a PREVER o resultado do hedge fora da amostra?
+
+    Janela expansível: para prever H no mês i, estima-se o modelo só com os cohorts
+    que já tinham vencido em i (j <= i - h), sem olhar o futuro. Compara-se cada
+    modelo com a média histórica de H (previsão ingênua):
+
+        R2_OS = 1 - SQE(modelo) / SQE(média histórica)    (> 0: o modelo prevê melhor)
+
+    Teste de Diebold-Mariano: H0: a perda quadrática média dos dois métodos é igual;
+    estatística t da diferença de erros ao quadrado, com Newey-West de h - 1 defasagens
+    (os erros de previsão também se sobrepõem). Com modelos aninhados o teste é
+    aproximado, então a leitura é cautelosa.
+    """
+    H = d["H"].to_numpy(float)
+    U = d["U"].to_numpy(float)
+    fd = d["fd"].to_numpy(float)
+    previsoes = []
+    for i in range(inicio, len(d)):
+        tr = np.arange(0, i - h + 1)
+        y = H[tr]
+        p0 = y.mean()
+        b1 = sm.OLS(y, sm.add_constant(U[tr])).fit().params
+        b2 = sm.OLS(y, sm.add_constant(np.column_stack([U[tr], fd[tr]]))).fit().params
+        previsoes.append((d.index[i], H[i], p0, b1[0] + b1[1] * U[i],
+                          b2[0] + b2[1] * U[i] + b2[2] * fd[i]))
+    p = pd.DataFrame(previsoes, columns=["mes", "H", "media", "H_U", "H_U_fd"]).set_index("mes")
+    e0 = (p["H"] - p["media"]) ** 2
+    linhas = []
+    for col, nome in (("H_U", "H ~ U"), ("H_U_fd", "H ~ U + ln(F/S)")):
+        e1 = (p["H"] - p[col]) ** 2
+        dm = sm.OLS((e0 - e1).to_numpy(), np.ones(len(p))).fit(
+            cov_type="HAC", cov_kwds={"maxlags": h - 1})
+        linhas.append({"modelo": nome, "n_previsoes": len(p),
+                       "rmse_media_historica": np.sqrt(e0.mean()), "rmse_modelo": np.sqrt(e1.mean()),
+                       "r2_fora_amostra": 1 - e1.sum() / e0.sum(),
+                       "dm_t": float(dm.tvalues[0]), "dm_p": float(dm.pvalues[0])})
+    return pd.DataFrame(linhas).set_index("modelo"), p
+
+
+def grafico_diagnosticos(influentes, nome="7_diagnosticos_residuos.png"):
+    """Painel 2x2: resíduos studentizados no tempo, histograma, distância de Cook e alavancagem."""
+    plt = graficos.plt
+    x = influentes.index.to_timestamp()
+    r = influentes["residuo_studentizado"]
+    fig, ax = plt.subplots(2, 2, figsize=(11, 7))
+
+    a = ax[0, 0]
+    a.plot(x, r, color=config.COR_PRINCIPAL, linewidth=1.1)
+    for lim in (-2, 2):
+        a.axhline(lim, color=config.COR_SECUNDARIA, linewidth=0.9, linestyle="--")
+    a.axhline(0, color="#8c8c8c", linewidth=0.8)
+    for mes in r.abs().nlargest(3).index:
+        a.annotate(str(mes), (mes.to_timestamp(), r[mes]), fontsize=8, color=config.COR_TEXTO,
+                   xytext=(3, 3), textcoords="offset points")
+    a.set_title("Resíduos studentizados no tempo", loc="left", fontsize=11, fontweight="bold")
+
+    b = ax[0, 1]
+    b.hist(r, bins=24, density=True, color=config.COR_PRINCIPAL, alpha=0.85)
+    grade = np.linspace(r.min(), r.max(), 200)
+    b.plot(grade, np.exp(-grade ** 2 / 2) / np.sqrt(2 * np.pi), color=config.COR_SECUNDARIA, linewidth=1.5)
+    b.set_title("Distribuição (linha: normal padrão)", loc="left", fontsize=11, fontweight="bold")
+
+    c = ax[1, 0]
+    c.vlines(x, 0, influentes["cook"], color=config.COR_PRINCIPAL, linewidth=1.2)
+    c.axhline(4 / len(influentes), color=config.COR_SECUNDARIA, linewidth=0.9, linestyle="--")
+    c.set_title("Distância de Cook (linha: 4/n)", loc="left", fontsize=11, fontweight="bold")
+
+    e = ax[1, 1]
+    e.scatter(influentes["alavancagem"], r, s=14, color=config.COR_PRINCIPAL, alpha=0.8)
+    e.axvline(influentes["limite_alavancagem"].iloc[0], color=config.COR_SECUNDARIA, linewidth=0.9, linestyle="--")
+    for lim in (-2, 2):
+        e.axhline(lim, color=config.COR_SECUNDARIA, linewidth=0.9, linestyle="--")
+    e.set_xlabel("Alavancagem (linha: 2k/n)")
+    e.set_title("Alavancagem x resíduo", loc="left", fontsize=11, fontweight="bold")
+
+    for a in ax.ravel():
+        a.grid(axis="y", color=config.COR_GRADE, linewidth=0.6)
+        a.set_axisbelow(True)
+        for lado in ("top", "right"):
+            a.spines[lado].set_visible(False)
+    fig.tight_layout()
+    return graficos._salvar(fig, nome, "Elaboração própria. Linhas tracejadas: limites de referência.")

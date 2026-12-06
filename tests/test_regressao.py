@@ -100,7 +100,7 @@ def test_tem_todas_as_especificacoes_e_a_amostra_ate_2024():
     base = gerar(n=400, semente=5)   # 2000-01 a 2033-04: passa de 2024
     out = regressao.estimar(base)
     tab = out["especificacoes"]
-    assert len(tab) == 9    # 1, 2, 3, 3 dummies, sem 2020, sem sobreposição, até 2024
+    assert len(tab) == 11    # 1, 2, 3, 3 dummies, sem 2020, sem sobreposição, até 2024
     ate = tab[tab.index.str.contains("até 2024-12")].iloc[0]
     assert ate["n"] < tab.loc["(2) PRINCIPAL: H ~ U + ln(F/S)", "n"]
     d24 = regressao.preparar(base, ate="2024-12")
