@@ -9,7 +9,6 @@ Trabalho de Derivativos e Riscos (UFRGS, Ciências Econômicas)
 Bernardo Fernandes Chevarria e Sofia Marques Ezechiello  
 Professor: Fernando A. Boeira Sabino
 
----
 
 ## A pergunta
 
@@ -26,7 +25,6 @@ O objetivo não é medir a eficiência do hedge pela redução da volatilidade d
 
 [relatorio/relatorio_hedge.pdf](relatorio/relatorio_hedge.pdf)
 
----
 
 ## A estratégia simulada
 
@@ -38,7 +36,6 @@ O objetivo não é medir a eficiência do hedge pela redução da volatilidade d
 
 **Medida de incerteza.** O índice **EPU Brasil** (*Economic Policy Uncertainty*, de Baker, Bloom e Davis), construído a partir da cobertura jornalística da Folha de S.Paulo. Quanto maior o índice, maior a incerteza de política econômica captada pela imprensa.
 
----
 
 ## Resultados principais
 
@@ -127,7 +124,6 @@ O EPU de *t* é divulgado depois do fechamento do mês. A especificação com o 
 
 O sinal é negativo em todas as amostras, mas a significância depende dos episódios de maior incerteza. Retirando 2015–2016 e 2025–2026 simultaneamente, a relação deixa de ser estatisticamente significativa.
 
----
 
 ## Limitações
 
@@ -139,7 +135,6 @@ O sinal é negativo em todas as amostras, mas a significância depende dos epis�
 - **Simplificações operacionais.** Um contrato por mês, sem corretagem, margem ou custos de financiamento dos ajustes diários. O pagamento da importação e a PTAX de referência são considerados na mesma data (último dia útil de *t+3*), embora a liquidação financeira do contrato ocorra no primeiro dia útil de *t+4*. Em alguns meses, o vencimento utilizado apresentava poucos contratos em aberto. Os valores em reais são nominais.
 - **Medida de incerteza.** O EPU Brasil utiliza um único jornal, capta pouco a crise de 2008 e apresenta um salto em 2025, motivo pelo qual também foi estimada uma especificação com dados até dezembro de 2024.
 
----
 
 ## Como rodar
 
@@ -171,7 +166,6 @@ Com Anaconda, é possível utilizar o interpretador correspondente em **Ctrl+Shi
 - No Windows, para salvar a saída do terminal em um arquivo, execute previamente `$env:PYTHONUTF8=1` (PowerShell), para a correta exibição dos símbolos (β, Δ).
 - O arquivo `notebook_resultados.py` (células `# %%`) reproduz os resultados descritivos a partir de `data/processed/base_hedge.csv`.
 
----
 
 ## O que o programa faz
 
@@ -225,7 +219,6 @@ hedge-incerteza/
 └── tests/                       # 23 testes (pytest)
 ```
 
----
 
 ## Referências
 
