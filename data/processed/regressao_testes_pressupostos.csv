@@ -2,7 +2,4 @@ teste,estatistica,p_valor
 Durbin-Watson (perto de 2: sem autocorrelação),0.5931859031498666,
 "Ljung-Box, 6 lags (H0: sem autocorrelação)",166.57915955175565,2.3898685173762905e-33
 "Ljung-Box, 6 lags, só cohorts sem sobreposição",5.596858988815047,0.46982813740309204
-Breusch-Pagan (H0: variância constante),4.251828631370804,0.11932381873664676
 White (H0: variância constante),6.243361231511049,0.28325389442058424
-Jarque-Bera (H0: normalidade),56.87654171480033,4.4608322489277984e-13
-RESET (H0: forma funcional linear adequada),0.35106983208076714,0.5540754264512543

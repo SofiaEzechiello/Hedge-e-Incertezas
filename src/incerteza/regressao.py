@@ -325,9 +325,9 @@ def texto_conclusao(tabela, diferenciar=()):
         f"(EP Newey-West {100 * p['beta1_ep']:.4f}; p = {p['beta1_p']:.3f}).",
         f"+1 desvio-padrão de incerteza ({p['dp_incerteza']:.1f} pontos) está associado a "
         f"{efeito:+.2f} p.p. no resultado do hedge do importador.",
-        ("Rejeita H0: β1 = 0 a 5%: a incerteza tem poder preditivo sobre o resultado do hedge."
+        ("Rejeita H0: β1 = 0 a 5%: a incerteza está associada ao resultado do hedge (associação, não causalidade)."
          if rejeita else
-         "Não rejeita H0: β1 = 0 a 5%: sem evidência de que a incerteza preveja o resultado do hedge."),
+         "Não rejeita H0: β1 = 0 a 5%: sem evidência de que a incerteza e o resultado do hedge."),
         f"Controle de Fama: β2 = {p['beta2']:+.3f} (p = {p['beta2_p']:.3f}); "
         f"b implícito = {p['b_fama']:.3f} (IC 95%: [{p['b_fama'] - 1.96 * p['beta2_ep']:.2f}; "
         f"{p['b_fama'] + 1.96 * p['beta2_ep']:.2f}]): " + (
