@@ -100,7 +100,7 @@ def test_tem_todas_as_especificacoes_e_a_amostra_ate_2024():
     base = gerar(n=400, semente=5)   # 2000-01 a 2033-04: passa de 2024
     out = regressao.estimar(base)
     tab = out["especificacoes"]
-    assert len(tab) == 11    # 1, 2, 3, 3 dummies, sem 2020, sem sobreposição, até 2024
+    assert len(tab) == 12   # 1, 2, 3, 3 dummies, sem 2020, sem sobreposição, ΔU, ln(EPU), EPU t-1, até 2024
     ate = tab[tab.index.str.contains("até 2024-12")].iloc[0]
     assert ate["n"] < tab.loc["(2) PRINCIPAL: H ~ U + ln(F/S)", "n"]
     d24 = regressao.preparar(base, ate="2024-12")
@@ -156,15 +156,6 @@ def test_newey_west_melhora_muito_o_tamanho_do_teste_mas_nao_resolve_em_amostra_
     assert rej_nw / reps < 0.2
 
 
-def test_exogeneidade_fraca_defasagens_nao_importam_adiantamentos_sim():
-    out = regressao.estimar(gerar(n=800, gamma=0.0, kappa=4.0, semente=8))
-    exo = regressao.teste_exogeneidade_fraca(out["dados"])
-    p_def = exo[exo.index.str.contains("defasagens")]["p"].iloc[0]
-    p_adi = exo[exo.index.str.contains("adiantamentos")]["p"].iloc[0]
-    assert p_def > 0.01
-    assert p_adi < 0.01
-
-
 def test_cambio_e_incerteza_no_mesmo_mes():
     base = gerar(n=500, kappa=3.0, semente=9)
     r = regressao.regressao_cambio_incerteza(base)
@@ -198,7 +189,8 @@ def test_fd_persistente_nunca_e_diferenciado_e_o_texto_nao_inventa_puzzle():
     if linha["beta2_p"] >= 0.05:
         assert "não rejeita b = 1" in texto and "puzzle" not in texto
 
-def test_diagnostico_adicional_devolve_tres_tabelas():
+
+def test_diagnostico_adicional_devolve_duas_tabelas():
     import numpy as np
     import pandas as pd
     from incerteza import regressao
@@ -207,6 +199,5 @@ def test_diagnostico_adicional_devolve_tres_tabelas():
     idx = pd.period_range("2010-01", periods=120, freq="M")
     d = pd.DataFrame({"U": rng.normal(size=120), "fd": rng.normal(size=120)}, index=idx)
     d["H"] = -0.1 * d["U"] + rng.normal(size=120)
-    testes, influentes, estab = regressao.diagnostico_adicional(d)
-    assert len(testes) == 7 and len(influentes) == 120 and len(estab) == 9
-    assert (influentes["cook"] >= 0).all()
+    testes, estab = regressao.diagnostico_adicional(d)
+    assert len(testes) == 4 and len(estab) == 8

@@ -6,7 +6,7 @@ Segue o documento "Criando o modelo". Para a empresa IMPORTADORA:
     H_t = ln(S_t+3 / F_t) = β0 + β1·U_t + β2·ln(F_t / S_t) + ε_t
 
     H_t            resultado do hedge do importador (> 0: o hedge economizou dinheiro)
-    U_t            incerteza (EPU) conhecida no fechamento de t
+    U_t            incerteza (EPU) do mês de contratação t
     ln(F_t / S_t)  forward discount (diferencial de juros), controle de Fama
 
 Por que o controle: H = (s_t+3 - s_t) - (f_t - s_t). Se a regressão de Fama
@@ -16,12 +16,11 @@ previsor não viesado do spot" (b = 1), β2 = 0.
 
 Cuidados de estimação (um por função):
 
-    1. Estacionariedade (ADF com BIC, KPSS de conferência)  -> testes_estacionariedade
+    1. Estacionariedade (ADF com BIC)                       -> testes_estacionariedade
        A incerteza com raiz unitária entra diferenciada. O fd fica sempre em nível.
-    2. Exogeneidade fraca: E[ε_t | U_t, U_t-1, ...] = 0, mas NÃO a estrita
-       (choques cambiais futuros mexem na incerteza futura).
+    2. Exogeneidade: câmbio e incerteza se movem juntos no mesmo mês, então a
+       incerteza não é estritamente exógena e o resultado é lido como associação.
                                                          -> regressao_cambio_incerteza
-                                                         -> teste_exogeneidade_fraca
     3. Resíduos são MA(h-1) por causa da janela de 3 meses (FAC/FACP)
                                                          -> diagnostico_residuos
        Por isso o erro-padrão é Newey-West (HAC) com L >= h  -> sensibilidade_lags
@@ -32,19 +31,18 @@ Teste principal: H0: β1 = 0 contra H1: β1 != 0 (bicaudal), p-valor pela normal
 com erro-padrão HAC.
 
 Variantes (robustez): EPU padronizado, dummy de incerteza alta (percentis 75/80/90),
-amostra até dez/2024 (salto do EPU em 2025), sem 2020 e cohorts sem sobreposição.
+amostra até dez/2024 (salto do EPU em 2025), sem 2020, cohorts sem sobreposição,
+variação mensal da incerteza, ln(EPU) e EPU defasado em um mês.
 """
 
 import warnings
 
 import numpy as np
 import pandas as pd
-import statsmodels
 import statsmodels.api as sm
-from statsmodels.stats.diagnostic import acorr_ljungbox, het_breuschpagan, het_white, linear_reset
-from statsmodels.stats.outliers_influence import OLSInfluence
-from statsmodels.stats.stattools import durbin_watson, jarque_bera
-from statsmodels.tsa.stattools import acf, adfuller, kpss, pacf
+from statsmodels.stats.diagnostic import acorr_ljungbox, het_white
+from statsmodels.stats.stattools import durbin_watson
+from statsmodels.tsa.stattools import acf, adfuller, pacf
 
 from . import analise, config, graficos
 
@@ -100,29 +98,22 @@ def preparar(base, ate=None, diferenciar=()):
 
 
 # ---------------------------------------------------------------------------
-# Estacionariedade
+# 1. Estacionariedade
 # ---------------------------------------------------------------------------
 def testes_estacionariedade(d, variaveis=("H", "U", "fd"), nivel=0.05):
     """
-    ADF (H0: raiz unitária) com constante e lags escolhidos por BIC (com erros MA(2)
-    o AIC escolhe lags demais e perde poder: em simulação, 92% contra 99% do BIC). Colunas extras:
-    ADF com tendência e KPSS (H0: estacionária), só para conferência.
+    ADF (H0: raiz unitária) com constante e lags escolhidos por BIC.
     A decisão usa o ADF: p >= nivel -> "raiz unitária" (diferenciar).
     """
     linhas = []
     for v in variaveis:
         x = d[v].dropna().astype(float)
         with warnings.catch_warnings():
-            # KPSS avisa quando o p-valor sai da tabela; o adfuller avisa sobre mudança futura
-            # do formato do retorno (o kwarg que a silencia não existe no statsmodels 0.14)
-            warnings.simplefilter("ignore")
+            warnings.simplefilter("ignore")  # o adfuller avisa sobre mudança futura do retorno
             est, p, lags, n, *_ = adfuller(x, regression="c", autolag="BIC")
-            p_ct = adfuller(x, regression="ct", autolag="BIC")[1]
-            p_kpss = kpss(x, regression="c", nlags="auto")[1]
         linhas.append({
             "variavel": v, "descricao": NOMES.get(v, v), "n": int(n),
             "adf_estatistica": est, "adf_p": p, "adf_lags": int(lags),
-            "adf_p_com_tendencia": p_ct, "kpss_p": p_kpss,
             "decisao": ("estacionária" if p < nivel else
                         "persistente (mantida em nível)" if v == "fd" else "raiz unitária"),
         })
@@ -204,7 +195,6 @@ def estimar(base, ate=None, lags=config.LAGS_NEWEY_WEST, nivel=0.05):
     """
     d, dif, adf = _amostra_principal(base, ate, nivel)
     rot = _rotulo(dif)
-    p_alta = round(100 * config.PERCENTIL_INCERTEZA_ALTA)
 
     linhas = []
     linha, _ = _linha("(1) Básico: H ~ U", d, "U", controle=False, lags=lags, transformacao=rot)
@@ -238,6 +228,13 @@ def estimar(base, ate=None, lags=config.LAGS_NEWEY_WEST, nivel=0.05):
         d_log = d.assign(lnU=np.log(d["U"]))
         linha, _ = _linha("(9) ln(EPU) + ln(F/S)", d_log, "lnU", lags=lags, transformacao=rot)
         linhas.append(linha)
+        # (10) EPU defasado 1 mês: o índice de t só é conhecido depois que o mês termina
+        inc = base["incerteza"].astype(float)
+        inc = inc.reindex(pd.period_range(inc.index.min(), inc.index.max(), freq="M"))
+        d_lag = d.assign(U=inc.shift(1).reindex(d.index)).dropna(subset=["U"])
+        linha, _ = _linha("(10) EPU defasado 1 mês (t-1) + ln(F/S)", d_lag, "U", lags=lags,
+                          transformacao=rot)
+        linhas.append(linha)
 
     adf = adf.assign(amostra="principal")
     ate_rob = ULTIMO_MES_ROBUSTEZ
@@ -254,13 +251,13 @@ def estimar(base, ate=None, lags=config.LAGS_NEWEY_WEST, nivel=0.05):
 
 
 # ---------------------------------------------------------------------------
-# Exogeneidade
+# 2. Exogeneidade
 # ---------------------------------------------------------------------------
 def regressao_cambio_incerteza(base, ate=None):
     """
     Δln(PTAX_t) = α0 + α1·ΔU_t + u_t   (variações mensais, sem sobreposição).
     Mostra que câmbio e incerteza andam juntos no mesmo mês: α1 != 0 é o motivo
-    de a exogeneidade ser só fraca (choques cambiais futuros mexem em U futuro).
+    de a incerteza não ser estritamente exógena.
     """
     b = base.dropna(subset=["ptax", "incerteza"])
     if ate is not None:
@@ -274,41 +271,8 @@ def regressao_cambio_incerteza(base, ate=None):
             "alfa1_ep": rob.bse["dU"], "alfa1_p": rob.pvalues["dU"], "r2": rob.rsquared}
 
 
-def teste_exogeneidade_fraca(d, lags=config.LAGS_NEWEY_WEST, n_defasagens=2, n_adiantamentos=None):
-    """
-    Checagem informal do argumento do documento:
-        E[ε_t | U_t, U_t-1, ...] = 0           (defasagens não devem importar)
-        E[ε_t | U_t+1, ..., U_t+h] != 0        (adiantamentos podem importar)
-
-    Acrescenta ao modelo principal U_t-1..U_t-k (teste conjunto) e, separadamente,
-    U_t+1..U_t+h (teste conjunto), ambos com erro-padrão Newey-West.
-    p alto nas defasagens e p baixo nos adiantamentos é o padrão esperado.
-    """
-    n_adiantamentos = config.HORIZONTE_HEDGE if n_adiantamentos is None else n_adiantamentos
-    meses = pd.period_range(d.index.min(), d.index.max(), freq="M")
-    u = d["U"].reindex(meses)
-    q = d[["H", "fd"]].copy()
-    q["x"] = d["U"] - d["U"].mean()
-    saida = []
-    for rotulo, passos in (("defasagens", [-k for k in range(1, n_defasagens + 1)]),
-                           ("adiantamentos", [k for k in range(1, n_adiantamentos + 1)])):
-        X = q[["x", "fd"]].copy()
-        nomes = []
-        for k in passos:
-            nome = f"U_{'l' if k < 0 else 'f'}{abs(k)}"
-            X[nome] = (u.shift(-k) - d["U"].mean()).reindex(q.index)  # k > 0: U_t+k
-            nomes.append(nome)
-        ok = X.dropna().index
-        _, rob = _ajustar(q.loc[ok, "H"], X.loc[ok], lags)
-        w = rob.wald_test(", ".join(f"{n} = 0" for n in nomes), use_f=False, scalar=True)
-        saida.append({"teste": f"U_t{'-' if passos[0] < 0 else '+'}1..{abs(passos[-1])}"
-                               f" ({rotulo})", "n": int(rob.nobs),
-                      "qui2": float(w.statistic), "gl": len(nomes), "p": float(w.pvalue)})
-    return pd.DataFrame(saida).set_index("teste")
-
-
 # ---------------------------------------------------------------------------
-# Resíduos e erro-padrão
+# 3. Resíduos e erro-padrão
 # ---------------------------------------------------------------------------
 def diagnostico_residuos(res, nlags=12):
     """
@@ -403,59 +367,36 @@ def grafico_fac_facp(tabela, n, nome="7_fac_facp_residuos.png"):
     return graficos._salvar(fig, nome, "Laranja: fora da banda de 95%. Elaboração própria.")
 
 
-
 # ---------------------------------------------------------------------------
-# Diagnóstico completo dos resíduos e observações influentes
+# 4. Pressupostos do MQO e estabilidade
 # ---------------------------------------------------------------------------
 def diagnostico_adicional(d, lags=config.LAGS_NEWEY_WEST):
     """
-    Pressupostos do MQO no modelo principal H ~ U + ln(F/S), um por linha:
+    Pressupostos do MQO no modelo principal H ~ U + ln(F/S):
 
         Durbin-Watson, Ljung-Box   autocorrelação  (esperada: janela de 3 meses)
-        Breusch-Pagan, White       heterocedasticidade (H0: variância constante)
-        Jarque-Bera                normalidade (H0: resíduos normais)
-        RESET                      forma funcional (H0: linear está bem especificado)
+        White                      heterocedasticidade (H0: variância constante)
 
-    Também mede observações influentes (alavancagem, Cook, DFBETAS de U) e
-    refaz a regressão tirando episódios e usando só cohorts sem sobreposição.
-    Devolve (testes, influentes, estabilidade).
+    Também refaz a regressão tirando episódios e usando só cohorts sem sobreposição.
+    Devolve (testes, estabilidade).
     """
     X = sm.add_constant(d[["U", "fd"]].astype(float), has_constant="add")
     y = d["H"].astype(float)
     mqo = sm.OLS(y, X).fit()
     e = mqo.resid
-    n, k = X.shape
 
     sem_sobr = d[d.index.month % config.HORIZONTE_HEDGE == 1]
     mqo_sem = sm.OLS(sem_sobr["H"].astype(float),
                      sm.add_constant(sem_sobr[["U", "fd"]].astype(float))).fit()
 
-    jb = jarque_bera(e)
+    lb = acorr_ljungbox(e, lags=[6])
+    lb_sem = acorr_ljungbox(mqo_sem.resid, lags=[6])
     testes = pd.DataFrame([
-                ("Durbin-Watson (perto de 2: sem autocorrelação)", durbin_watson(e), np.nan),
-        ("Ljung-Box, 6 lags (H0: sem autocorrelação)",
-         acorr_ljungbox(e, lags=[6]).iloc[0, 0], acorr_ljungbox(e, lags=[6]).iloc[0, 1]),
-        ("Ljung-Box, 6 lags, só cohorts sem sobreposição",
-         acorr_ljungbox(mqo_sem.resid, lags=[6]).iloc[0, 0],
-         acorr_ljungbox(mqo_sem.resid, lags=[6]).iloc[0, 1]),
-        ("Breusch-Pagan (H0: variância constante)",
-         het_breuschpagan(e, X)[0], het_breuschpagan(e, X)[1]),
+        ("Durbin-Watson (perto de 2: sem autocorrelação)", durbin_watson(e), np.nan),
+        ("Ljung-Box, 6 lags (H0: sem autocorrelação)", lb.iloc[0, 0], lb.iloc[0, 1]),
+        ("Ljung-Box, 6 lags, só cohorts sem sobreposição", lb_sem.iloc[0, 0], lb_sem.iloc[0, 1]),
         ("White (H0: variância constante)", het_white(e, X)[0], het_white(e, X)[1]),
-        ("Jarque-Bera (H0: normalidade)", jb[0], jb[1]),
-        ("RESET (H0: forma funcional linear adequada)",
-         float(linear_reset(mqo, power=2, use_f=True).fvalue),
-         float(linear_reset(mqo, power=2, use_f=True).pvalue)),
     ], columns=["teste", "estatistica", "p_valor"]).set_index("teste")
-
-    inf = OLSInfluence(mqo)
-    influentes = pd.DataFrame({
-        "alavancagem": inf.hat_matrix_diag,
-        "cook": inf.cooks_distance[0],
-        "dfbetas_U": inf.dfbetas[:, 1],
-        "residuo_studentizado": inf.resid_studentized_external,
-    }, index=d.index)
-    influentes["limite_alavancagem"] = 2 * k / n
-    influentes["limite_dfbetas"] = 2 / np.sqrt(n)
 
     def _b1(amostra, rotulo, usar_hac=True):
         Xa = sm.add_constant(amostra[["U", "fd"]].astype(float), has_constant="add")
@@ -471,12 +412,10 @@ def diagnostico_adicional(d, lags=config.LAGS_NEWEY_WEST):
         i, f = pd.Period(ini, "M"), pd.Period(fim, "M")
         return d[(d.index < i) | (d.index > f)]
 
-    cinco = influentes["dfbetas_U"].abs().nlargest(5).index
     d_sem_2015_16_2025 = d[((d.index < pd.Period("2015-01", "M")) | (d.index > pd.Period("2016-12", "M")))
                            & (d.index < pd.Period("2025-01", "M"))]
     estab = pd.DataFrame([
         _b1(d, "Modelo principal (todos os 240 cohorts)"),
-        _b1(d[~d.index.isin(cinco)], "Sem os 5 cohorts mais influentes (DFBETAS)"),
         _b1(_sem("2008-09", "2009-03"), "Sem a crise de 2008"),
         _b1(_sem("2015-01", "2016-12"), "Sem 2015-2016"),
         _b1(_sem("2025-01", "2026-12"), "Sem 2025-2026"),
@@ -485,7 +424,4 @@ def diagnostico_adicional(d, lags=config.LAGS_NEWEY_WEST):
         _b1(d[d.index > pd.Period("2016-06", "M")], "2ª metade (2016-2026)"),
         _b1(sem_sobr, "Cohorts sem sobreposição (n=80)", usar_hac=False),
     ]).set_index("amostra")
-    return testes, influentes, estab
-
-
-
+    return testes, estab
